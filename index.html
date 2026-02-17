@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Original Speed Tester</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #f8f9fa; }
+        .container { text-align: center; background: white; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); width: 380px; }
+        svg { width: 260px; }
+        .bg { stroke: #e9ecef; stroke-width: 10; fill: none; stroke-linecap: round; }
+        .meter { stroke: #4285F4; stroke-width: 10; fill: none; stroke-linecap: round; stroke-dasharray: 126; stroke-dashoffset: 126; transition: stroke-dashoffset 0.8s ease-out; }
+        #speed { font-size: 54px; font-weight: bold; color: #3c4043; margin-top: -60px; }
+        #label { font-size: 16px; color: #70757a; margin-bottom: 5px; }
+        #ping-display { font-size: 14px; color: #4285F4; margin-bottom: 15px; font-weight: bold; }
+        #quality { font-weight: bold; font-size: 18px; margin-bottom: 20px; }
+        button { padding: 12px 40px; font-size: 16px; font-weight: bold; background: #4285F4; color: white; border: none; border-radius: 30px; cursor: pointer; width: 100%; box-shadow: 0 4px 10px rgba(66,133,244,0.3); }
+        button:disabled { background: #ccc; box-shadow: none; }
+        .history-box { margin-top: 25px; border-top: 1px solid #eee; padding-top: 15px; text-align: left; }
+        table { width: 100%; font-size: 12px; color: #5f6368; border-collapse: collapse; }
+        td { padding: 6px 0; border-bottom: 1px solid #f9f9f9; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <svg viewBox="0 0 100 60">
+        <path class="bg" d="M 10 50 A 40 40 0 0 1 90 50" />
+        <path id="meter" class="meter" d="M 10 50 A 40 40 0 0 1 90 50" />
+    </svg>
+    <div id="speed">0</div>
+    <div id="label">Mbps</div>
+    <div id="ping-display">Ping: -- ms</div>
+    <div id="quality">READY</div>
+    <button id="start-btn" onclick="runFullTest()">RUN FULL TEST</button>
+
+    <div class="history-box">
+        <div style="font-weight: bold; font-size: 14px; margin-bottom: 10px;">History (Ping | DL | UL)</div>
+        <table id="history-table"></table>
+    </div>
+</div>
+
+<script>
+    const meter = document.getElementById('meter');
+    const speedText = document.getElementById('speed');
+    const qualityText = document.getElementById('quality');
+    const pingText = document.getElementById('ping-display');
+    const btn = document.getElementById('start-btn');
+
+    function getQuality(mbps) {
+        if (mbps >= 10) return { text: "GOOD", color: "#0F9D58" };
+        if (mbps >= 3) return { text: "MEDIUM", color: "#F4B400" };
+        return { text: "POOR", color: "#DB4437" };
+    }
+
+    function saveResult(ping, dl, ul) {
+        let history = JSON.parse(localStorage.getItem('speedHistory')) || [];
+        const q = getQuality(parseFloat(dl));
+        const newEntry = {
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            ping: ping, dl: dl, ul: ul,
+            status: q.text, color: q.color
+        };
+        history.unshift(newEntry);
+        localStorage.setItem('speedHistory', JSON.stringify(history.slice(0, 5)));
+        displayHistory();
+    }
+
+    function displayHistory() {
+        const history = JSON.parse(localStorage.getItem('speedHistory')) || [];
+        const table = document.getElementById('history-table');
+        table.innerHTML = history.map(item => `
+            <tr>
+                <td>${item.time}</td>
+                <td style="color:#607d8b;">${item.ping}ms</td>
+                <td style="font-weight:bold; color:#4285F4;">↓${item.dl}</td>
+                <td style="font-weight:bold; color:#9c27b0;">↑${item.ul}</td>
+                <td style="color:${item.color}; text-align:right; font-weight:bold;">${item.status}</td>
+            </tr>
+        `).join('');
+    }
+
+    async function runFullTest() {
+        btn.disabled = true;
+        speedText.innerText = "0";
+        meter.style.strokeDashoffset = 126;
+        
+        try {
+            // --- 1. PING TEST ---
+            qualityText.innerText = "TESTING PING...";
+            const pStart = performance.now();
+            await fetch('https://httpbin.org/get', { cache: "no-store" });
+            const pEnd = performance.now();
+            const ping = Math.round(pEnd - pStart);
+            pingText.innerText = `Ping: ${ping} ms`;
+
+            // --- 2. DOWNLOAD TEST ---
+            qualityText.innerText = "TESTING DOWNLOAD...";
+            const dlStart = performance.now();
+            // Fetching a real 1MB file for measurement
+            await fetch('https://httpbin.org/bytes/1000000?cb=' + Date.now());
+            const dlEnd = performance.now();
+            const dlMbps = (8 / ((dlEnd - dlStart) / 1000)).toFixed(1);
+            
+            meter.style.strokeDashoffset = 126 - (Math.min(dlMbps, 20) / 20) * 126;
+            speedText.innerText = Math.floor(dlMbps);
+            
+            await new Promise(r => setTimeout(r, 600));
+
+            // --- 3. UPLOAD TEST ---
+            qualityText.innerText = "TESTING UPLOAD...";
+            const ulData = new Uint8Array(500000); 
+            const ulStart = performance.now();
+            // Real POST request to measure upload
+            await fetch('https://httpbin.org/post', { method: 'POST', body: ulData });
+            const ulEnd = performance.now();
+            const ulMbps = (4 / ((ulEnd - ulStart) / 1000)).toFixed(1);
+
+            const q = getQuality(parseFloat(dlMbps));
+            qualityText.innerText = q.text;
+            qualityText.style.color = q.color;
+            speedText.innerText = Math.floor(dlMbps);
+            meter.style.strokeDashoffset = 126 - (Math.min(dlMbps, 20) / 20) * 126;
+
+            saveResult(ping, dlMbps, ulMbps);
+        } catch (error) {
+            qualityText.innerText = "ERROR: TRY AGAIN";
+            qualityText.style.color
